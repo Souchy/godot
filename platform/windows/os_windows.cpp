@@ -245,6 +245,10 @@ BOOL WINAPI HandlerRoutine(_In_ DWORD dwCtrlType) {
 }
 
 void OS_Windows::alert(const String &p_alert, const String &p_title) {
+	if (DisplayServer::get_singleton() != nullptr && DisplayServer::get_singleton()->get_name() == "headless") {
+		printerr("%s: %s\n", p_title.utf8().get_data(), p_alert.utf8().get_data());
+		return;
+	}
 	MessageBoxW(nullptr, (LPCWSTR)(p_alert.utf16().get_data()), (LPCWSTR)(p_title.utf16().get_data()), MB_OK | MB_ICONEXCLAMATION | MB_TASKMODAL);
 }
 

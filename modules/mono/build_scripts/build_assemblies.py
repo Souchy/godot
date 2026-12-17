@@ -203,9 +203,11 @@ def build_godot_api(msbuild_tool, module_dir, output_dir, push_nupkgs_local, pre
         "GodotSharpEditor.dll",
         "GodotSharpEditor.pdb",
         "GodotSharpEditor.xml",
+        # "GodotSharpEditor.deps.json",
         "GodotPlugins.dll",
         "GodotPlugins.pdb",
         "GodotPlugins.runtimeconfig.json",
+        "GodotPlugins.deps.json",
     ]
 
     for build_config in ["Debug", "Release"]:
