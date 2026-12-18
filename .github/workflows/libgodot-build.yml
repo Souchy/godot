@@ -1,0 +1,173 @@
+name: Build LibGodot Windows runtime
+
+on:
+  pull_request:
+    branches: [libgodot]
+  push:
+    branches: [libgodot]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Published fork commit SHA to notify
+        required: true
+        type: string
+      pull_request:
+        description: Merged fork PR number (optional if unambiguous)
+        required: false
+        type: string
+      package_version:
+        description: Published fork package version to notify
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    if: github.event_name == 'push'
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check release version availability
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git remote add upstream https://github.com/godotengine/godot.git
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --file .github\workflows\build_libgodot_artifact.cs -- --check-only
+
+  build:
+    if: >-
+      always() &&
+      (github.event_name == 'pull_request' ||
+       (github.event_name == 'push' && needs.preflight.result == 'success'))
+    needs: preflight
+    runs-on: windows-2022
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check release version availability
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git remote add upstream https://github.com/godotengine/godot.git
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --file .github\workflows\build_libgodot_artifact.cs -- --check-only
+      - name: Install SCons
+        run: python -m pip install scons==4.10.1
+      - name: Install Direct3D 12 dependencies
+        run: python misc\scripts\install_d3d12_sdk_windows.py
+      - name: Download ANGLE libraries
+        uses: dsaltares/fetch-gh-release-asset@1.1.2
+        with:
+          repo: godotengine/godot-angle-static
+          version: tags/chromium/6601.2
+          file: godot-angle-static-x86_64-msvc-release.zip
+          target: angle\angle.zip
+      - name: Extract ANGLE libraries
+        shell: pwsh
+        run: Expand-Archive -Force angle\angle.zip .
+      - name: Build runtime artifact
+        shell: pwsh
+        env:
+          GODOT_ANGLE_LIBS: ${{ github.workspace }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          dotnet run --file .github\workflows\build_libgodot_artifact.cs --
+          (Join-Path $env:RUNNER_TEMP 'libgodot-artifact')
+      - name: Upload runtime artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libgodot-windows-x64-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}\libgodot-artifact\libgodot-windows-x64.zip
+            ${{ runner.temp }}\libgodot-artifact\manifest.json
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/libgodot'
+    needs: build
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    outputs:
+      package_version: ${{ steps.publish.outputs.package_version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v4
+        with:
+          name: libgodot-windows-x64-${{ github.sha }}
+          path: ${{ runner.temp }}\libgodot-artifact
+      - name: Publish versioned release
+        id: publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $artifact = Join-Path $env:RUNNER_TEMP 'libgodot-artifact'
+          dotnet run --file .github\workflows\publish_libgodot_release.cs -- $artifact $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $manifest = Get-Content -Raw (Join-Path $artifact 'manifest.json') | ConvertFrom-Json
+          "package_version=$($manifest.packageVersion)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+  notify:
+    if: >-
+      always() &&
+      ((github.event_name == 'push' && needs.release.result == 'success') ||
+       github.event_name == 'workflow_dispatch')
+    needs: release
+    runs-on: windows-2022
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Notify NuGet repository
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LIBGODOT_SYNC_SUBMODULE: ${{ secrets.LIBGODOT_SYNC_SUBMODULE }}
+          FORK_COMMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.commit || github.sha }}
+          FORK_PR: ${{ inputs.pull_request }}
+          FORK_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.package_version || needs.release.outputs.package_version }}
+        run: |
+          $pr = 0
+          if ($env:FORK_PR -and (-not [int]::TryParse($env:FORK_PR, [ref]$pr) -or $pr -le 0)) {
+            throw 'The PR number must be a positive integer.'
+          }
+          dotnet run --file .github\workflows\notify_libgodot_update.cs -- $env:FORK_COMMIT $env:FORK_VERSION $pr
