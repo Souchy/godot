@@ -78,8 +78,8 @@ jobs:
           git remote add upstream https://github.com/godotengine/godot.git
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet run --file .github\workflows\build_libgodot_artifact.cs -- --check-only
-      - name: Install SCons
-        run: python -m pip install scons==4.10.1
+      - name: Install Python build dependencies
+        run: python -m pip install scons==4.10.1 "zstandard; python_version < '3.14'"
       - name: Install Direct3D 12 dependencies
         run: python misc\scripts\install_d3d12_sdk_windows.py
       - name: Download ANGLE libraries
