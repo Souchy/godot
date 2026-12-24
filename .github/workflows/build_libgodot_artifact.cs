@@ -126,14 +126,35 @@ var content = Path.Combine(output, "content");
 var destinationBin = Path.Combine(content, "bin");
 Directory.CreateDirectory(destinationBin);
 Directory.CreateDirectory(Path.Combine(content, "agility_sdk"));
-foreach (var file in Directory.EnumerateFiles("bin"))
-    File.Copy(file, Path.Combine(destinationBin, Path.GetFileName(file)));
-foreach (var directory in Directory.EnumerateDirectories("bin"))
-    if (!string.Equals(Path.GetFileName(directory), "packages", StringComparison.OrdinalIgnoreCase))
-        CopyDirectory(directory, Path.Combine(destinationBin, Path.GetFileName(directory)));
+foreach (var name in new[]
+{
+    "godot.windows.editor.x86_64.executable.mono.exe", "godot.windows.editor.x86_64.shared_library.dll",
+    "D3D12Core.dll", "d3d12SDKLayers.dll"
+})
+    File.Copy(Path.Combine("bin", name), Path.Combine(destinationBin, name));
+foreach (var pattern in new[]
+{
+    "godot.windows.editor.x86_64.executable.mono*.pdb",
+    "godot.windows.editor.x86_64.shared_library*.pdb",
+    "godot.windows.editor.x86_64.executable.mono.console.exe"
+})
+    foreach (var file in Directory.EnumerateFiles("bin", pattern))
+        File.Copy(file, Path.Combine(destinationBin, Path.GetFileName(file)));
+foreach (var configuration in new[] { "Debug", "Release" })
+{
+    var source = Path.Combine("bin", "GodotSharp", "Api", configuration);
+    var destination = Path.Combine(destinationBin, "GodotSharp", "Api", configuration);
+    Directory.CreateDirectory(destination);
+    foreach (var file in Directory.EnumerateFiles(source))
+        if (new[] { ".dll", ".json", ".xml", ".pdb" }.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase))
+            File.Copy(file, Path.Combine(destination, Path.GetFileName(file)));
+}
+CopyDirectory(Path.Combine("bin", "GodotSharp", "Tools"), Path.Combine(destinationBin, "GodotSharp", "Tools"));
 foreach (var name in notices) File.Copy(Path.Combine(agility, name), Path.Combine(content, "agility_sdk", name));
 var archive = Path.Combine(output, "libgodot-windows-x64.zip");
 ZipFile.CreateFromDirectory(content, archive);
+if (new FileInfo(archive).Length >= 2147483648L)
+    throw new InvalidDataException("The runtime archive exceeds the GitHub release asset size limit.");
 using var stream = File.OpenRead(archive);
 var manifest = new JsonObject
 {
@@ -158,8 +179,9 @@ static string Run(string executable, string[] arguments, bool capture = false)
 static void CopyDirectory(string source, string destination)
 {
     Directory.CreateDirectory(destination);
-    foreach (var directory in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
-        Directory.CreateDirectory(Path.Combine(destination, Path.GetRelativePath(source, directory)));
-    foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
-        File.Copy(file, Path.Combine(destination, Path.GetRelativePath(source, file)));
+    foreach (var directory in Directory.EnumerateDirectories(source))
+        if (!new[] { "bin", "obj" }.Contains(Path.GetFileName(directory), StringComparer.OrdinalIgnoreCase))
+            CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
+    foreach (var file in Directory.EnumerateFiles(source))
+        File.Copy(file, Path.Combine(destination, Path.GetFileName(file)));
 }
